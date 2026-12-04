@@ -1,5 +1,6 @@
 // NotepadGo is a simple plain-text editor in MyGo native UI, built on
-// mygo.NewDocuments: a File menu with New, Open, Open Recent, Save, Save As,
+// mygo.NewDocuments, with syntax highlighting (ui/editor) and a Markdown
+// preview beside the text (View > Markdown Preview, Ctrl+Shift+V): a File menu with New, Open, Open Recent, Save, Save As,
 // Revert, Encoding, Reopen with Encoding, Line Endings, Close and Quit (Ctrl+N/O/S,
 // Ctrl+Shift+S, Ctrl+W), native file dialogs, the file name and a "*" for
 // unsaved changes in the title, a Save / Don't Save / Cancel prompt before
@@ -19,6 +20,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 // file is a document's content: its text and the encoding and line endings
@@ -47,7 +50,15 @@ func writeFile(f file) ([]byte, error) {
 type note struct {
 	doc  *mygo.Document[file]
 	win  *mygo.Window
-	text string
+	text string // the editor's text, as the document has it
+
+	code *editor.State
+	seen uint64 // the buffer's version text was taken from
+	path string // the path the highlighting was chosen for
+
+	preview bool    // the Markdown preview shows
+	split   float32 // the editor's share of the width, in percent
+	md      markdown.Options
 }
 
 // notes maps windows to their notes. Main thread only.
@@ -71,8 +82,8 @@ func (n *note) view(c *ui.Context) {
 				}
 			})
 		}
-		ui.TextArea(c.Key("text"), &n.text).Fill().Font("monospace").Label("Text").AutoFocus().
-			OnChange(func() { n.doc.Set(file{Text: n.text, Encoding: n.encoding(), EOL: n.eol()}) })
+		n.syncPath()
+		n.body(c)
 		ui.Row(c).Padding(4, 10).Gap(16).Children(func() {
 			status := "Saved"
 			switch {
@@ -120,7 +131,7 @@ func (n *note) reopenWithEncoding(id string) {
 		if text, err = decodeText(b, id); err == nil {
 			eol, _ := detectLineEnding(text)
 			text = normalizeLineEndings(text)
-			n.text = text
+			n.setText(text)
 			n.doc.Set(file{Text: text, Encoding: id, EOL: eol})
 			n.doc.SetEdited(false) // the content is what the file has
 		}
@@ -207,6 +218,9 @@ func syncMenus(n *note) {
 	if it := menu.ItemByID("eol-" + n.eol()); it != nil {
 		it.SetChecked(true)
 	}
+	if it := menu.ItemByID("md-preview"); it != nil {
+		it.SetChecked(n.preview)
+	}
 }
 
 func lineEndingItems() (items []*mygo.MenuItem) {
@@ -280,6 +294,13 @@ func main() {
 				themeItem("Light", mygo.ThemeLight, current),
 				themeItem("Dark", mygo.ThemeDark, current),
 			}},
+			{ID: "md-preview", Label: "Markdown Preview", Type: mygo.MenuItemCheckbox, Accelerator: "CmdOrCtrl+Shift+V",
+				Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+					if n := noteOf(win); n != nil {
+						n.togglePreview()
+					}
+				}},
+			mygo.Separator(),
 			{Label: "Toggle Light/Dark", Accelerator: "CmdOrCtrl+Shift+D", Click: func(*mygo.MenuItem, *mygo.Window) {
 				if mygo.Theme.IsDark() {
 					setTheme(mygo.ThemeLight)
@@ -294,7 +315,10 @@ func main() {
 	mygo.App.SetMenu(menu)
 
 	mygo.NewDocuments(mygo.DocumentsOptions[file]{
-		Types: []mygo.DocumentType{{Name: "Text Document", Extensions: []string{"txt", "log", "md", "ini", "csv"}}},
+		Types: []mygo.DocumentType{
+			{Name: "Text Document", Extensions: []string{"txt", "log", "ini", "csv"}},
+			{Name: "Markdown Document", Extensions: []string{"md", "markdown"}},
+		},
 		New:   func() file { return file{Encoding: defaultEncoding, EOL: defaultLineEnding()} },
 		Read: func(r io.Reader) (file, error) {
 			b, err := io.ReadAll(r)
@@ -315,13 +339,15 @@ func main() {
 		Autosave:  mygo.AutosaveOff, // classic Notepad: save only when asked
 		AskOnQuit: true,             // ask Save / Don't Save / Cancel on quit
 		Window: func(doc *mygo.Document[file]) *mygo.Window {
-			n := &note{doc: doc, text: doc.Content().Text}
+			n := &note{doc: doc, text: doc.Content().Text, code: newEditor(doc.Content().Text), split: 50}
+			n.seen = n.code.Buffer.Version()
+			n.preview = isMarkdown(doc.State().Path) // Markdown opens beside its preview
 			n.win = mygo.NewWindow(mygo.WindowOptions{Width: 800, Height: 600, StateKey: "note", Content: ui.View(n.view)})
 			notes[n.win] = n
 			n.win.OnClosed(func() { delete(notes, n.win) })
 			n.win.OnFocus(func() { syncMenus(n) })
 			doc.OnReload(func() {
-				n.text = doc.Content().Text
+				n.setText(doc.Content().Text)
 				syncMenus(n)
 				n.win.Update(func() {})
 			})
