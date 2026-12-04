@@ -67,7 +67,16 @@ jobs:
           # (update-*.json) are for the app's updater and stay out of them.
           case "${{ matrix.name }}" in
             windows)
-              (cd build/windows-amd64 && zip -r "../../dist/NotepadGo-$V-windows-amd64-portable.zip" . -x '*.tar.gz' 'update-*.json')
+              # The portable exe is packed with UPX. The update archive that
+              # mygo build -upload made above keeps the unpacked exe.
+              sudo apt-get update -qq && sudo apt-get install -y -qq upx-ucl
+              mkdir -p stage
+              cp -a build/windows-amd64 stage/NotepadGo
+              # Portable: no installer (NotepadGo Setup *.exe), no update files.
+              rm -f stage/NotepadGo/*.tar.gz stage/NotepadGo/update-*.json stage/NotepadGo/*Setup*.exe
+              upx --best --lzma stage/NotepadGo/NotepadGo.exe
+              upx -t stage/NotepadGo/NotepadGo.exe
+              (cd stage/NotepadGo && zip -r "../../dist/NotepadGo-$V-windows-amd64-portable.zip" .)
               ;;
             linux)
               for a in amd64 arm64; do

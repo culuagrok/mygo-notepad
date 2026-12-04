@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -157,6 +158,7 @@ func TestReleaseWorkflowAssets(t *testing.T) {
 		`mygo build -platform "${{ matrix.platform }}" -skip-notarize -skip-dmg -upload`,
 		`MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}`,
 		`--draft=false`,
+		`upx --best --lzma`,
 	} {
 		if !strings.Contains(w, want) {
 			t.Errorf("release.yml lacks %q", want)
@@ -164,6 +166,30 @@ func TestReleaseWorkflowAssets(t *testing.T) {
 	}
 	if regexp.MustCompile(`\bNotepad-|Notepad\.app`).MatchString(w) {
 		t.Error("release.yml still uses the old app name Notepad")
+	}
+}
+
+// The icon is built into the executable (mygo.json icon), so it must stay
+// out of resources/, whose files ship next to the executable.
+func TestIconNotShipped(t *testing.T) {
+	b, err := os.ReadFile("mygo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Icon string `json:"icon"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Icon == "" || strings.HasPrefix(filepath.ToSlash(c.Icon), "resources/") {
+		t.Errorf("mygo.json icon = %q, want a path outside resources/", c.Icon)
+	}
+	if _, err := os.Stat(c.Icon); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat("resources/icon.png"); err == nil {
+		t.Error("resources/icon.png would ship next to the executable")
 	}
 }
 
