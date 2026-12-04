@@ -11,7 +11,7 @@ jobs:
   draft-release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,8 +40,8 @@ jobs:
           - { name: linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
           - { name: macos, os: macos-latest, platform: "darwin/universal" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       # Builds the app, signs its update archive and manifest with the key of
@@ -65,22 +65,25 @@ jobs:
           # NotepadGo-<version>-<os>-<arch>-portable.zip, never bare
           # binaries. The update archives (*.tar.gz) and manifests
           # (update-*.json) are for the app's updater and stay out of them.
+          # Each archive holds only what the app needs to run, copied by
+          # name: mygo build also leaves installers, packages, install
+          # scripts and update files in build/, which are released on their own.
           case "${{ matrix.name }}" in
             windows)
               # The portable exe is packed with UPX. The update archive that
               # mygo build -upload made above keeps the unpacked exe.
               sudo apt-get update -qq && sudo apt-get install -y -qq upx-ucl
-              mkdir -p stage
-              cp -a build/windows-amd64 stage/NotepadGo
-              # Portable: no installer (NotepadGo Setup *.exe), no update files.
-              rm -f stage/NotepadGo/*.tar.gz stage/NotepadGo/update-*.json stage/NotepadGo/*Setup*.exe
+              mkdir -p stage/NotepadGo
+              cp build/windows-amd64/NotepadGo.exe stage/NotepadGo/
               upx --best --lzma stage/NotepadGo/NotepadGo.exe
               upx -t stage/NotepadGo/NotepadGo.exe
               (cd stage/NotepadGo && zip -r "../../dist/NotepadGo-$V-windows-amd64-portable.zip" .)
               ;;
             linux)
               for a in amd64 arm64; do
-                (cd build && zip -ry "../dist/NotepadGo-$V-linux-$a-portable.zip" "linux-$a" -x '*.deb' '*.tar.gz' '*/update-*.json')
+                mkdir -p "stage/linux-$a"
+                cp build/linux-$a/notepadgo build/linux-$a/notepadgo.png build/linux-$a/notepadgo.desktop "stage/linux-$a/"
+                (cd stage && zip -ry "../dist/NotepadGo-$V-linux-$a-portable.zip" "linux-$a")
               done
               ;;
             macos)
