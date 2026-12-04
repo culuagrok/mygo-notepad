@@ -1,6 +1,6 @@
 // Notepad is a simple plain-text editor in MyGo native UI, built on
 // mygo.NewDocuments: a File menu with New, Open, Open Recent, Save, Save As,
-// Revert, Encoding, Reopen with Encoding, Close and Quit (Ctrl+N/O/S,
+// Revert, Encoding, Reopen with Encoding, Line Endings, Close and Quit (Ctrl+N/O/S,
 // Ctrl+Shift+S, Ctrl+W), native file dialogs, the file name and a "*" for
 // unsaved changes in the title, a Save / Don't Save / Cancel prompt before
 // unsaved changes are discarded, and View > Theme (System, Light, Dark).
@@ -18,10 +18,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// file is a document's content: its text and the encoding it is saved in.
+// file is a document's content: its text and the encoding and line endings
+// it is saved in. Text always breaks lines with "\n"; the line ending is
+// put in when the file is written and found when it is read.
 type file struct {
 	Text     string
 	Encoding string // an id of encodings
+	EOL      string // an id of lineEndings
+}
+
+// readFile decodes the bytes of a file, detecting its encoding and line
+// ending.
+func readFile(b []byte) (file, error) {
+	id := detectEncoding(b)
+	text, err := decodeText(b, id)
+	eol, _ := detectLineEnding(text)
+	return file{Text: normalizeLineEndings(text), Encoding: id, EOL: eol}, err
+}
+
+// writeFile encodes f as the bytes of a file.
+func writeFile(f file) ([]byte, error) {
+	return encodeText(applyLineEnding(f.Text, f.EOL), f.Encoding)
 }
 
 type note struct {
@@ -34,6 +51,7 @@ type note struct {
 var notes = map[*mygo.Window]*note{}
 
 func (n *note) encoding() string { return n.doc.Content().Encoding }
+func (n *note) eol() string      { return n.doc.Content().EOL }
 
 func (n *note) view(c *ui.Context) {
 	t := c.Theme()
@@ -51,7 +69,7 @@ func (n *note) view(c *ui.Context) {
 			})
 		}
 		ui.TextArea(c.Key("text"), &n.text).Fill().Font("monospace").Label("Text").AutoFocus().
-			OnChange(func() { n.doc.Set(file{Text: n.text, Encoding: n.encoding()}) })
+			OnChange(func() { n.doc.Set(file{Text: n.text, Encoding: n.encoding(), EOL: n.eol()}) })
 		ui.Row(c).Padding(4, 10).Gap(16).Children(func() {
 			status := "Saved"
 			switch {
@@ -63,6 +81,7 @@ func (n *note) view(c *ui.Context) {
 				status = "Edited"
 			}
 			ui.Text(c, fmt.Sprintf("%d characters", len([]rune(n.text)))).FontSize(12).TextColor(t.TextMuted).Grow(1)
+			ui.Text(c, lineEndingByID(n.eol()).Short).FontSize(12).TextColor(t.TextMuted)
 			ui.Text(c, encodingByID(n.encoding()).Label).FontSize(12).TextColor(t.TextMuted)
 			ui.Text(c, status).FontSize(12).TextColor(t.TextMuted)
 		})
@@ -72,8 +91,16 @@ func (n *note) view(c *ui.Context) {
 // setEncoding saves the document in another encoding from now on, which
 // edits it.
 func (n *note) setEncoding(id string) {
-	n.doc.Set(file{Text: n.text, Encoding: id})
-	syncEncodingMenu(n)
+	n.doc.Set(file{Text: n.text, Encoding: id, EOL: n.eol()})
+	syncMenus(n)
+	n.win.Update(func() {})
+}
+
+// setLineEnding saves the document with another line ending from now on,
+// which edits it. Text is kept with "\n" breaks, so nothing else changes.
+func (n *note) setLineEnding(id string) {
+	n.doc.Set(file{Text: n.text, Encoding: n.encoding(), EOL: id})
+	syncMenus(n)
 	n.win.Update(func() {})
 }
 
@@ -88,15 +115,17 @@ func (n *note) reopenWithEncoding(id string) {
 	if err == nil {
 		var text string
 		if text, err = decodeText(b, id); err == nil {
+			eol, _ := detectLineEnding(text)
+			text = normalizeLineEndings(text)
 			n.text = text
-			n.doc.Set(file{Text: text, Encoding: id})
+			n.doc.Set(file{Text: text, Encoding: id, EOL: eol})
 			n.doc.SetEdited(false) // the content is what the file has
 		}
 	}
 	if err != nil {
 		log.Println("reopen with encoding:", err)
 	}
-	syncEncodingMenu(n)
+	syncMenus(n)
 	n.win.Update(func() {})
 }
 
@@ -166,11 +195,30 @@ func noteOf(win *mygo.Window) *note {
 	return nil
 }
 
-// syncEncodingMenu checks the encoding of n in File > Encoding.
-func syncEncodingMenu(n *note) {
+// syncMenus checks the encoding and line ending of n in File > Encoding and
+// File > Line Endings.
+func syncMenus(n *note) {
 	if it := menu.ItemByID("enc-" + n.encoding()); it != nil {
 		it.SetChecked(true)
 	}
+	if it := menu.ItemByID("eol-" + n.eol()); it != nil {
+		it.SetChecked(true)
+	}
+}
+
+func lineEndingItems() (items []*mygo.MenuItem) {
+	for _, e := range lineEndings {
+		id := e.ID
+		items = append(items, &mygo.MenuItem{
+			ID: "eol-" + id, Label: e.Label, Type: mygo.MenuItemRadio, Checked: id == defaultLineEnding(),
+			Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+				if n := noteOf(win); n != nil {
+					n.setLineEnding(id)
+				}
+			},
+		})
+	}
+	return items
 }
 
 func encodingItems() (set, reopen []*mygo.MenuItem) {
@@ -213,6 +261,7 @@ func main() {
 			mygo.Separator(),
 			{Label: "Encoding", Submenu: setEnc},
 			{Label: "Reopen with Encoding", Submenu: reopenEnc},
+			{Label: "Line Endings", Submenu: lineEndingItems()},
 			mygo.Separator(),
 			{Role: mygo.RoleClose},
 			{Role: mygo.RoleQuit},
@@ -238,18 +287,16 @@ func main() {
 
 	mygo.NewDocuments(mygo.DocumentsOptions[file]{
 		Types: []mygo.DocumentType{{Name: "Text Document", Extensions: []string{"txt", "log", "md", "ini", "csv"}}},
-		New:   func() file { return file{Encoding: defaultEncoding} },
+		New:   func() file { return file{Encoding: defaultEncoding, EOL: defaultLineEnding()} },
 		Read: func(r io.Reader) (file, error) {
 			b, err := io.ReadAll(r)
 			if err != nil {
 				return file{}, err
 			}
-			id := detectEncoding(b)
-			text, err := decodeText(b, id)
-			return file{Text: text, Encoding: id}, err
+			return readFile(b)
 		},
 		Write: func(w io.Writer, f file) error {
-			b, err := encodeText(f.Text, f.Encoding)
+			b, err := writeFile(f)
 			if err != nil {
 				return err
 			}
@@ -264,14 +311,14 @@ func main() {
 			n.win = mygo.NewWindow(mygo.WindowOptions{Width: 800, Height: 600, StateKey: "note", Content: ui.View(n.view)})
 			notes[n.win] = n
 			n.win.OnClosed(func() { delete(notes, n.win) })
-			n.win.OnFocus(func() { syncEncodingMenu(n) })
+			n.win.OnFocus(func() { syncMenus(n) })
 			doc.OnReload(func() {
 				n.text = doc.Content().Text
-				syncEncodingMenu(n)
+				syncMenus(n)
 				n.win.Update(func() {})
 			})
 			doc.OnStateChange(func(mygo.DocumentState) { n.win.Update(func() {}) })
-			syncEncodingMenu(n)
+			syncMenus(n)
 			return n.win
 		},
 	})
