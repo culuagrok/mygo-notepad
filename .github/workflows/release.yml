@@ -8,7 +8,28 @@ permissions:
   contents: write
 
 jobs:
+  draft-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The tag must match the version in mygo.json: `mygo build -upload`
+          # uploads to the release of that version.
+          want="v$(jq -r .version mygo.json)"
+          if [ "$GITHUB_REF_NAME" != "$want" ]; then
+            echo "tag $GITHUB_REF_NAME does not match mygo.json version $want" >&2
+            exit 1
+          fi
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+
   build:
+    needs: draft-release
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -23,8 +44,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build
-        run: go tool mygo build -platform "${{ matrix.platform }}" -skip-notarize
+      # Builds the app, signs its update archive and manifest with the key of
+      # `mygo keygen` (the public half is updates.publicKey in mygo.json) and
+      # uploads them to the draft release. The installed app updates itself
+      # from these files: <name>-<version>-<os>-<arch>.tar.gz and
+      # update-<os>-<arch>.json.
+      - name: Build and upload the update files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: go tool mygo build -platform "${{ matrix.platform }}" -skip-notarize -skip-dmg -upload
       - name: Package
         shell: bash
         run: |
@@ -32,39 +61,37 @@ jobs:
           V="$GITHUB_REF_NAME"
           mkdir -p dist
           find build -maxdepth 2 | sort
-          # Release rule: only zip archives named *-portable.zip; never bare binaries.
+          # Release rule: the downloads for people are zip archives named
+          # NotepadGo-<version>-<os>-<arch>-portable.zip, never bare
+          # binaries. The update archives (*.tar.gz) and manifests
+          # (update-*.json) are for the app's updater and stay out of them.
           case "${{ matrix.name }}" in
             windows)
-              (cd build/windows-amd64 && zip -r "../../dist/Notepad-$V-windows-amd64-portable.zip" .)
+              (cd build/windows-amd64 && zip -r "../../dist/NotepadGo-$V-windows-amd64-portable.zip" . -x '*.tar.gz' 'update-*.json')
               ;;
             linux)
               for a in amd64 arm64; do
-                (cd build && zip -ry "../dist/Notepad-$V-linux-$a-portable.zip" "linux-$a" -x '*.deb' '*.tar.gz')
+                (cd build && zip -ry "../dist/NotepadGo-$V-linux-$a-portable.zip" "linux-$a" -x '*.deb' '*.tar.gz' '*/update-*.json')
               done
               ;;
             macos)
-              ditto -c -k --sequesterRsrc --keepParent build/darwin-universal/Notepad.app "dist/Notepad-$V-macos-universal-portable.zip"
+              ditto -c -k --sequesterRsrc --keepParent build/darwin-universal/NotepadGo.app "dist/NotepadGo-$V-macos-universal-portable.zip"
               ;;
           esac
           ls -la dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist-${{ matrix.name }}
-          path: dist/*
+      - name: Upload the portable archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/*-portable.zip
 
-  release:
+  publish:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Create release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -la dist
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag dist/*-portable.zip
+          # Apps read the update manifests of the latest published release.
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'

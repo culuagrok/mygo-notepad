@@ -1,9 +1,11 @@
-// Notepad is a simple plain-text editor in MyGo native UI, built on
+// NotepadGo is a simple plain-text editor in MyGo native UI, built on
 // mygo.NewDocuments: a File menu with New, Open, Open Recent, Save, Save As,
 // Revert, Encoding, Reopen with Encoding, Line Endings, Close and Quit (Ctrl+N/O/S,
 // Ctrl+Shift+S, Ctrl+W), native file dialogs, the file name and a "*" for
 // unsaved changes in the title, a Save / Don't Save / Cancel prompt before
-// unsaved changes are discarded, and View > Theme (System, Light, Dark).
+// unsaved changes are discarded, View > Theme (System, Light, Dark), and
+// Help > About and Check for Updates (the app also checks in the
+// background, and asks before it installs an update).
 package main
 
 import (
@@ -15,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -245,6 +248,10 @@ func encodingItems() (set, reopen []*mygo.MenuItem) {
 }
 
 func main() {
+	// Checks for updates in the background a few seconds after launch and
+	// then daily, without blocking the UI; builds that cannot update
+	// themselves (development builds, package installs) never check.
+	mygo.Use(native.Plugin)
 	current := loadTheme()
 	mygo.Theme.SetSource(current)
 	setEnc, reopenEnc := encodingItems()
@@ -282,6 +289,7 @@ func main() {
 			}},
 		}},
 		{Role: mygo.RoleWindowMenu},
+		helpMenu(),
 	})
 	mygo.App.SetMenu(menu)
 

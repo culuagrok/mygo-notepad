@@ -1,6 +1,10 @@
 {
-  "name": "Notepad",
-  "identifier": "com.example.notepad",
-  "version": "0.0.5",
-  "out": "build"
+  "name": "NotepadGo",
+  "identifier": "com.culuagrok.notepadgo",
+  "version": "0.1.0",
+  "out": "build",
+  "updates": {
+    "publicKey": "kxj4mW3EUr1ub55AOgGcn3NAm4yLQPTB3E3jw//lGyc=",
+    "github": "culuagrok/mygo-notepad"
+  }
 }
