@@ -103,7 +103,7 @@ func TestUpdateConfig(t *testing.T) {
 	if _, ok := parseSemver(c.Version); !ok {
 		t.Errorf("version %q is not MAJOR.MINOR.PATCH", c.Version)
 	}
-	if c.Updates.GitHub != "culuagrok/mygo-notepad" {
+	if c.Updates.GitHub != "culuagrok/NotepadGo" {
 		t.Errorf("updates.github = %q", c.Updates.GitHub)
 	}
 	key, err := base64.StdEncoding.DecodeString(c.Updates.PublicKey)
@@ -195,7 +195,7 @@ func TestIconNotShipped(t *testing.T) {
 
 func TestAboutMessage(t *testing.T) {
 	title, msg, detail := aboutMessage("0.1.0")
-	if title != "About NotepadGo" || msg != "NotepadGo 0.1.0" || !strings.Contains(detail, "culuagrok/mygo-notepad") {
+	if title != "About NotepadGo" || msg != "NotepadGo 0.1.0" || !strings.Contains(detail, "culuagrok/NotepadGo") {
 		t.Errorf("%q, %q, %q", title, msg, detail)
 	}
 }

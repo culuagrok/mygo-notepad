@@ -8,7 +8,7 @@ import (
 const (
 	appName     = "NotepadGo"
 	appSummary  = "A simple plain-text editor with encoding and line ending control."
-	appHomepage = "https://github.com/culuagrok/mygo-notepad"
+	appHomepage = "https://github.com/culuagrok/NotepadGo"
 )
 
 // aboutMessage returns the title, message and detail of the About dialog.
